@@ -1,0 +1,17 @@
+# 统一以 LF 入库，避免 macOS / Windows 混用产生整文件 diff
+* text=auto eol=lf
+
+*.py      text diff=python
+*.md      text diff=markdown
+*.json    text
+*.txt     text
+*.spec    text
+
+# 二进制资源，禁止换行转换与文本 diff
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.heic    binary
+*.dng     binary
+*.icns    binary
+*.app     binary

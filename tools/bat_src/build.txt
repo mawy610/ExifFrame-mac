@@ -1,0 +1,15 @@
+@echo off
+chcp 936 >nul
+title 打包 ExifFrame 为独立 EXE
+cd /d "%~dp0"
+
+set "PY=D:\ai\python\venvs\main\Scripts\python.exe"
+if not exist "%PY%" set "PY=python"
+
+echo 正在打包，首次运行会自动安装 PyInstaller，整个过程约 3 到 8 分钟 ...
+echo 请勿关闭本窗口。
+echo.
+"%PY%" "tools\build_exe.py"
+if errorlevel 1 (echo. & echo 打包失败，请查看上面的报错信息 & echo. & pause & exit /b 1)
+echo.
+pause

@@ -1,0 +1,33 @@
+# Python 虚拟环境与字节码
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# 构建产物
+build/
+dist/
+*.dmg
+*.zip
+
+# 测试 / 自检输出
+testoutput/
+selftest.txt
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+*.egg-info/
+
+# 本机运行数据（见 README「源码 / 产物边界」）
+cache/
+config.json.pre-v1.bak
+
+# macOS
+.DS_Store
+._*
+
+# 编辑器 / IDE
+.idea/
+.vscode/

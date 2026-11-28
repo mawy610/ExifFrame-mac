@@ -1,0 +1,39 @@
+ExifFrame · macOS 打包说明
+================================
+
+前提
+----
+  · macOS + Apple Silicon（M 系列）；Python 3.11 或更高（3.12 / 3.13 均可）
+  · 不需要提前装任何依赖，脚本会在项目下的 .venv 里自动装
+
+步骤
+----
+  1. 解压，进入 ExifFrame-mac 目录
+
+  2. 打包（--dmg 会顺手出一个安装镜像，可省略）
+       python3 tools/build_mac.py --dmg
+
+  3. 关键：跑一次自检，重点看「2. 字体」那节
+       dist/ExifFrame.app/Contents/MacOS/ExifFrame --selftest
+     每一族字体都应该指向 /System/Library/Fonts 下的真实文件。
+     若有「找不到字体文件」，把整段发出来。
+
+  4. 打开应用
+       open dist/ExifFrame.app
+
+产物
+----
+  dist/ExifFrame.app                          应用本体
+  dist/ExifFrame-1.0.0-macOS-arm64.dmg        安装镜像（加了 --dmg 才有）
+
+说明
+----
+  · 首次运行会在项目目录下创建 .venv（约 450 MB），依赖全装在里面，
+    不会碰系统 / Homebrew 的 Python —— 所以不会再出现
+    error: externally-managed-environment。删掉 .venv 即可重来。
+  · 配置和预设存在 ~/Library/Application Support/ExifFrame/
+    （.app 不往自己包里写配置，否则重装丢配置、还会破坏代码签名）
+  · 构建脚本会自动把 presets/ 里的预设复制过去（只在用户目录还没有配置时做），
+    所以打开就能看到「银河暗框」。
+  · 这个包不含 dist/ build/ testoutput/ —— 那些是 Windows 上的构建产物，
+    对 Mac 没有用，而且体积很大。

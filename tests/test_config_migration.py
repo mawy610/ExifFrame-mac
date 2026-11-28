@@ -79,6 +79,10 @@ class ConfigMigrationTest(unittest.TestCase):
     # -------------------------------------------------- 真实 v0 fixture
 
     def _real_v0_config(self):
+        # 仓库内固定的 v0 fixture：保证干净 clone 也能跑，不依赖本机 .bak
+        fixture = os.path.join(ROOT, "tests", "fixtures", "config_v0.json")
+        if os.path.isfile(fixture):
+            return fixture
         bak = os.path.join(ROOT, "config.json.pre-v1.bak")
         if os.path.isfile(bak):
             return bak

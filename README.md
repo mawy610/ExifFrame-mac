@@ -368,6 +368,22 @@ ZIP 顶层目录为 `ExifFrame-mac/`，包含 `main.py`、`app/`、`tools/`、`a
 
 `.app` 的打包清单只收集 `main.py` 及其 `app/` 依赖（外加图标与可选解码库），不会把 `tests/`、`tools/`、`docs/`、`testdata/` 塞进应用包。源码交付或拷贝时不要带 `.venv/`、`dist/`、`build/`、`testoutput/`、`__pycache__/`；这些目录随时可由上面的命令重新生成。
 
+### 版本控制（git）
+
+源码已由 git 管理，主分支 `main`；上表的产物与本机数据写在 `.gitignore`，不会进入提交。
+
+```bash
+git status                    # 当前改动
+git add -A && git commit -m "说明"   # 提交
+git log --oneline             # 历史
+git diff                      # 未暂存的差异
+```
+
+- `.gitattributes` 统一以 LF 入库，并把 `testdata/`、`assets/` 里的图片标记为二进制。
+- 提交前建议先跑 `.venv/bin/python tools/run_tests.py --fast`（单元测试），界面相关用例需要 `QT_QPA_PLATFORM=offscreen`。
+- `config.json` 与 `presets/` 既作为样例入库，也会被界面运行改写；若只想提交代码，可先 `git stash push -- config.json presets/` 再提交。
+- 干净 clone 即可跑通全部测试：`tests/fixtures/config_v0.json` 是固定的 v0 迁移 fixture，不依赖本机的 `config.json.pre-v1.bak`。
+
 ## 十、Windows：历史与可选
 
 本项目当前以 macOS 为默认路径，**仓库根目录不提供 `.bat` 启动脚本，也不把 `.bat` 作为入口**。历史 Windows 批处理由 `tools/bat_src/` 的源文本生成，属于旧分发方式的遗留物；`tools/build_exe.py`（PyInstaller EXE）和 `tools/make_portable_package.py`（便携 ZIP）也仅适用于 Windows，本轮没有重做 Windows 打包链路。

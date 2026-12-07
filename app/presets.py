@@ -14,9 +14,9 @@ from . import paths, schema
 from .config import WatermarkConfig, from_dict, to_dict
 from .errors import ConfigError, ErrorCode, ExifFrameError, MigrationError, PresetError
 
-__all__ = ["delete_preset", "export_preset_file", "import_preset_file", "list_presets",
-           "load_preset", "rename_preset", "sanitize_name", "save_preset",
-           "validate_preset_data"]
+__all__ = ["builtin_config", "delete_preset", "export_preset_file", "import_preset_file",
+           "list_builtins", "list_presets", "load_preset", "rename_preset",
+           "sanitize_name", "save_preset", "validate_preset_data"]
 
 
 def sanitize_name(name: str) -> str:
@@ -218,3 +218,44 @@ def export_preset_file(name: str, path: str) -> str:
     except Exception as e:
         raise PresetError(ErrorCode.WRITE_FAILED, f"导出预设失败：{e}", path=path) from e
     return os.path.abspath(path)
+
+
+# ---------------------------------------------------------------- 内置模板（只读）
+# 数据在 app/builtin_templates.py；这里只负责「读」和「叠加」，
+# 与用户预设（PRESET_DIR）完全隔离：不写盘、不改 config.json。
+
+def list_builtins() -> List[Dict[str, Any]]:
+    """内置成片模板清单（只读，顺序即 GUI 下拉的展示顺序）。
+
+    返回的是浅拷贝：调用方改 `name` / `overrides` 都不会污染模板库本身。
+    """
+    from .builtin_templates import BUILTIN_TEMPLATES
+
+    return [
+        {**t, "overrides": dict(t.get("overrides") or {})}
+        for t in BUILTIN_TEMPLATES
+    ]
+
+
+def builtin_config(template_id: str) -> WatermarkConfig:
+    """把某个内置模板叠加在 `WatermarkConfig()` 默认值上，返回全新配置。
+
+    走 `schema.split_watermark_fields` 的类型校验（与读取预设同一条路径），
+    缺省字段由 dataclass 默认值补齐；未知 id 抛 `KeyError`。
+    只读：绝不写 PRESET_DIR，也不碰 config.json。
+    """
+    from .builtin_templates import BUILTIN_TEMPLATES
+
+    for t in BUILTIN_TEMPLATES:
+        if t.get("id") != template_id:
+            continue
+        source = "builtin:" + str(template_id)
+        raw = dict(t.get("overrides") or {})
+        known, unknown = schema.split_watermark_fields(raw, source)
+        if unknown:
+            raise ConfigError(
+                ErrorCode.BAD_TYPE,
+                f"内置模板「{template_id}」含未知字段：{', '.join(sorted(unknown))}",
+                path=source, field="watermark")
+        return from_dict(known)
+    raise KeyError(f"没有这个内置模板：{template_id}")

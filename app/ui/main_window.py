@@ -41,8 +41,10 @@ from ..config import (
 from ..errors import ErrorCode, PresetError
 from ..exif_reader import SUPPORTED_EXT, ExifInfo, read_exif, scan_folder
 from ..presets import (
+    builtin_config,
     export_preset_file,
     import_preset_file,
+    list_builtins,
     rename_preset,
     save_preset,
 )
@@ -56,6 +58,10 @@ from .tabs.output import OutputTabMixin
 from .tabs.text import TextTabMixin
 from .theme import APP_TITLE, THEME_NAMES, build_qss
 from .workers import ExportWorker, ScanWorker
+
+
+# 预设下拉里内置模板项的 data 前缀（"builtin:<id>"），用于与用户预设名区分
+BUILTIN_PREFIX = "builtin:"
 
 
 # ---------------------------------------------------------------- 主窗口
@@ -291,13 +297,30 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
         self._apply_theme(self.cb_theme.currentData() or "light")
 
     def _refresh_preset_combo(self) -> None:
+        """预设下拉：内置模板（只读）与我的预设（可存可删）分组显示。"""
         self.preset_combo.blockSignals(True)
         self.preset_combo.clear()
         self.preset_combo.addItem("（当前配置）", "")
+        self.preset_combo.insertSeparator(self.preset_combo.count())
+        self._add_preset_group("内置模板")
+        for t in list_builtins():
+            self.preset_combo.addItem(str(t.get("name") or t.get("id") or ""),
+                                      BUILTIN_PREFIX + str(t.get("id") or ""))
+            i = self.preset_combo.count() - 1
+            self.preset_combo.setItemData(i, t.get("desc", ""), Qt.ItemDataRole.ToolTipRole)
+        self.preset_combo.insertSeparator(self.preset_combo.count())
+        self._add_preset_group("我的预设")
         for n in list_presets():
             self.preset_combo.addItem(n, n)
         self.preset_combo.setCurrentIndex(0)
         self.preset_combo.blockSignals(False)
+
+    def _add_preset_group(self, title: str) -> None:
+        """插一行不可选的分组标题（灰掉，键盘方向键也会跳过）。"""
+        self.preset_combo.addItem(title, "")
+        item = self.preset_combo.model().item(self.preset_combo.count() - 1)
+        if item is not None:
+            item.setEnabled(False)
 
     # -------------------------------------------------- 交互
 
@@ -359,6 +382,20 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
     def _on_preset_selected(self, _i: int) -> None:
         name = self.preset_combo.currentData()
         if not name:
+            return
+        if name.startswith(BUILTIN_PREFIX):
+            # 内置模板：只读叠加在默认配置上，套用后立即刷新预览
+            try:
+                self.cfg = builtin_config(name[len(BUILTIN_PREFIX):])
+            except Exception as e:
+                QMessageBox.warning(self, "内置模板不可用", str(e))
+                return
+            self.bind.cfg = self.cfg
+            self.bind.push()
+            self._update_mode_visibility()
+            self.refresh_preview()
+            self.status_label.setText(
+                f"已套用内置模板「{self.preset_combo.currentText()}」（只读，不写入预设）")
             return
         try:
             self.cfg = load_preset(name)
@@ -439,6 +476,10 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
         name = self.preset_combo.currentData()
         if not name:
             QMessageBox.information(self, "删除预设", "请先在下拉框里选中一个预设。")
+            return
+        if name.startswith(BUILTIN_PREFIX):
+            # 内置模板只读：给状态栏提示，绝不弹确认框，也不进删除流程
+            self.status_label.setText("内置模板是只读的，不能删除；要改就「保存预设」另存一份")
             return
         if QMessageBox.question(self, "删除预设", f"确定删除预设「{name}」？") \
                 != QMessageBox.StandardButton.Yes:

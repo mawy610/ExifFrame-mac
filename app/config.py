@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import time
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import schema
 from .errors import ConfigError, ErrorCode, MigrationError
@@ -216,11 +218,8 @@ def apply_preset(cfg: WatermarkConfig, name: str) -> WatermarkConfig:
     return cfg
 
 
-def load_app_config() -> AppConfig:
-    """读取 config.json（自动迁移到 v1）并校验；文件不存在时返回默认配置。"""
-    if not os.path.isfile(CONFIG_PATH):
-        return AppConfig()
-    data = schema.load_json_migrating(CONFIG_PATH, "config")
+def _app_config_from_v1(data: Dict[str, Any]) -> AppConfig:
+    """把已迁移的 v1 dict 转成 AppConfig；字段类型不对抛 ConfigError。"""
     raw = data.get("watermark")
     if not isinstance(raw, dict):
         raise ConfigError(ErrorCode.BAD_TYPE, "配置缺少 watermark 对象", path=CONFIG_PATH)
@@ -239,8 +238,34 @@ def load_app_config() -> AppConfig:
     )
 
 
-def save_app_config(ac: AppConfig) -> None:
-    """原子写入 v1 配置；失败抛 ConfigError，不破坏旧文件。"""
+def load_app_config() -> AppConfig:
+    """读取 config.json（自动迁移到 v1）并校验；文件不存在时返回默认配置。"""
+    if not os.path.isfile(CONFIG_PATH):
+        return AppConfig()
+    data = schema.load_json_migrating(CONFIG_PATH, "config")
+    return _app_config_from_v1(data)
+
+
+def load_app_config_state() -> Tuple[AppConfig, schema.AppConfigState]:
+    """读取配置并带回载入状态（P0-2）；失败时返回默认配置且**不写盘**。
+
+    界面按返回的状态决定关闭窗口时是否允许自动写回：只有 ok / missing 可以。
+    """
+    state, data = schema.load_config_state(CONFIG_PATH)
+    if data is None:
+        return AppConfig(), state
+    try:
+        return _app_config_from_v1(data), state
+    except ConfigError as e:
+        return AppConfig(), schema.AppConfigState(schema.state_for_error(e), CONFIG_PATH, e)
+
+
+def save_app_config(ac: AppConfig, path: Optional[str] = None) -> None:
+    """原子写入 v1 配置；失败抛 ConfigError，不破坏旧文件。
+
+    ``path`` 省略时写 ``CONFIG_PATH``；显式给路径用于「另存配置」。
+    """
+    target = path or CONFIG_PATH
     payload = {
         "schema_version": schema.SCHEMA_VERSION,
         "watermark": to_dict(ac.watermark),
@@ -248,9 +273,27 @@ def save_app_config(ac: AppConfig) -> None:
         "x_legacy": dict(ac.x_legacy or {}),
     }
     try:
-        schema.atomic_write_json(CONFIG_PATH, payload)
+        schema.atomic_write_json(target, payload)
     except Exception as e:
-        raise ConfigError(ErrorCode.WRITE_FAILED, f"写入配置失败：{e}", path=CONFIG_PATH) from e
+        raise ConfigError(ErrorCode.WRITE_FAILED, f"写入配置失败：{e}", path=target) from e
+
+
+def backup_and_reset_config(path: Optional[str] = None) -> str:
+    """把现有配置复制成 `<path>.bak-<时间戳>`，再写入默认配置；返回备份路径。
+
+    这是坏配置唯一被允许的覆盖路径（必须由用户显式选择）：原文件只会被
+    **复制**，绝不删除、不改名。备份失败则直接抛错，源文件保持原样。
+    """
+    target = path or CONFIG_PATH
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    bak = f"{target}.bak-{stamp}"
+    if os.path.isfile(target):
+        try:
+            shutil.copy2(target, bak)
+        except OSError as e:
+            raise ConfigError(ErrorCode.WRITE_FAILED, f"备份配置失败：{e}", path=bak) from e
+    save_app_config(AppConfig(), target)
+    return bak
 
 
 def load_last_config() -> WatermarkConfig:

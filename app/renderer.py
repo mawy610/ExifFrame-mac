@@ -554,6 +554,23 @@ def render_preview(info: ExifInfo, cfg: WatermarkConfig, max_edge: int = 1600,
     return render(info, scale_config(cfg, k), small, title_lines)
 
 
+def normalize_path(path: str) -> str:
+    """把路径规范化到「同一文件」的比较基准：绝对化 + 解析符号链接 + 统一大小写。
+
+    用于判断目标路径是否就是源文件（P0-1 源图保护）。路径还不存在时
+    ``realpath`` 仍会规范化已存在的父目录，所以规划阶段就能安全比较。
+    """
+    try:
+        return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+    except OSError:  # 极端情况下 realpath 失败：退回纯绝对路径比较
+        return os.path.normcase(os.path.abspath(path))
+
+
+def same_path(a: str, b: str) -> bool:
+    """两个路径是否指向同一个文件（符号链接/相对路径都算同一个）。"""
+    return normalize_path(a) == normalize_path(b)
+
+
 def output_path_for(src_path: str, cfg: WatermarkConfig) -> str:
     base = os.path.splitext(os.path.basename(src_path))[0]
     ext_map = {"jpeg": ".jpg", "png": ".png", "webp": ".webp"}

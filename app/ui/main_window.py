@@ -32,9 +32,10 @@ from PySide6.QtWidgets import (
 from ..config import (
     AppConfig,
     LAYOUT_PRESETS,
+    backup_and_reset_config,
     delete_preset,
     list_presets,
-    load_app_config,
+    load_app_config_state,
     load_preset,
     save_app_config,
 )
@@ -64,6 +65,13 @@ from .workers import ExportWorker, ScanWorker
 BUILTIN_PREFIX = "builtin:"
 
 
+def _config_file_path() -> str:
+    """运行期读取 config 模块的 CONFIG_PATH（测试会替换该模块属性，不能提前绑定）。"""
+    from .. import config as config_mod
+
+    return config_mod.CONFIG_PATH
+
+
 # ---------------------------------------------------------------- 主窗口
 
 class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
@@ -75,10 +83,12 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
         self.setMinimumSize(1120, 720)
 
         try:
-            self.app_config = load_app_config()
-        except Exception:
-            # 配置损坏不阻塞启动：用默认配置，关闭时再写回
+            self.app_config, self.config_state = load_app_config_state()
+        except Exception as e:  # 配置状态层自身出错也不阻塞启动
             self.app_config = AppConfig()
+            from ..schema import AppConfigState, state_for_error
+            self.config_state = AppConfigState(state_for_error(e), _config_file_path(), e)
+        # 状态非 ok/missing 时禁止自动写回：坏文件保持原字节（P0-2）。
         self.cfg = self.app_config.watermark
         self.ui = self.app_config.ui
         self.bind = Binder(self.cfg)
@@ -100,6 +110,7 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
         self._build_toolbar()
         self._build_body()
         self._build_statusbar()
+        self._sync_config_state()
         self._sync_widgets_from_config()
         self._update_enabled_state()
         self._apply_theme(self.ui.theme)
@@ -258,6 +269,22 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
         self.btn_cancel.clicked.connect(self._cancel_export)
         self.status_label = QLabel("就绪")
         sb.addWidget(self.status_label, 1)
+        # 配置载入异常时的非阻塞提示与恢复入口（P0-2）：默认隐藏，不打断启动。
+        self.config_notice = QLabel("")
+        self.config_notice.setWordWrap(False)
+        self.config_notice.setVisible(False)
+        self.btn_config_save_as = QPushButton("另存配置…")
+        self.btn_config_save_as.setVisible(False)
+        self.btn_config_save_as.setToolTip("把当前设置另存到别的文件，原配置保持不变")
+        self.btn_config_save_as.clicked.connect(self._config_save_as)
+        self.btn_config_reset = QPushButton("备份并重置")
+        self.btn_config_reset.setObjectName("danger")
+        self.btn_config_reset.setVisible(False)
+        self.btn_config_reset.setToolTip("先把原配置备份成 config.json.bak-<时间戳>，再写入默认配置")
+        self.btn_config_reset.clicked.connect(self._config_backup_reset)
+        sb.addPermanentWidget(self.config_notice)
+        sb.addPermanentWidget(self.btn_config_save_as)
+        sb.addPermanentWidget(self.btn_config_reset)
         sb.addPermanentWidget(self.progress)
         sb.addPermanentWidget(self.btn_cancel)
 
@@ -601,6 +628,11 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
             box.setWindowTitle(title)
             box.setText(txt)
             detail = "\n".join(f"{os.path.basename(p)}：{e}" for p, e in fails[:40])
+            # 原地覆盖源文件的警告也放进详情，批量完成后仍可追溯（P0-1）。
+            warns = stats.get("warnings", []) or []
+            if warns:
+                detail = (detail + "\n\n" if detail else "") + "\n".join(
+                    f"⚠ {msg}" for _src, msg in warns[:40])
             if detail:
                 box.setDetailedText(detail)
             open_btn = None
@@ -621,14 +653,26 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
 
     @staticmethod
     def _export_summary(stats: dict) -> Tuple[str, str]:
-        """把导出 stats 转成 (对话框标题, 文案)；取消与完成必须区分显示。REQ-008。"""
+        """把导出 stats 转成 (对话框标题, 文案)；取消与完成必须区分显示。REQ-008。
+
+        源图冲突（P0-1）与原地覆盖警告都会计入文案，保证批量里单张冲突不被静默吞掉。
+        """
         ok = stats.get("ok", 0) or 0
+        n_conflicts = len(stats.get("conflicts", []) or [])
+        n_warns = len(stats.get("warnings", []) or [])
+        conflict_note = (f"源图冲突 {n_conflicts} 张（已阻止写入，避免覆盖原图）。"
+                         if n_conflicts else "")
         if stats.get("cancelled"):
             unprocessed = stats.get("unprocessed", 0) or 0
-            return "已取消", f"已取消：成功 {ok} 张，未处理 {unprocessed} 张。"
+            text = f"已取消：成功 {ok} 张，未处理 {unprocessed} 张。"
+            return "已取消", text + conflict_note
         fails = stats.get("failed", []) or []
         secs = stats.get("seconds", 0.0) or 0.0
-        return "导出完成", f"完成：成功 {ok} 张，失败 {len(fails)} 张，用时 {secs:.1f} 秒。"
+        text = f"完成：成功 {ok} 张，失败 {len(fails)} 张，用时 {secs:.1f} 秒。"
+        text += conflict_note
+        if n_warns:
+            text += f"{n_warns} 张原地覆盖了源文件，原始像素已被替换。"
+        return "导出完成", text
 
     def _cancel_export(self) -> None:
         if self.export_worker and self.export_worker.isRunning():
@@ -647,6 +691,63 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
         except Exception:
             pass
 
+    # -------------------------------------------------- 配置载入状态（P0-2）
+
+    def _sync_config_state(self) -> None:
+        """按配置载入状态显示非阻塞提示；异常状态才暴露恢复入口。"""
+        st = self.config_state
+        writable = st.writable
+        for w in (self.config_notice, self.btn_config_save_as, self.btn_config_reset):
+            w.setVisible(not writable)
+        if writable:
+            return
+        text = (f"配置未能载入（{st.state}）：{st.message} ｜ 原文件已保留：{st.path}"
+                f" ｜ 本次关闭不会写回")
+        self.config_notice.setText(text)
+        self.config_notice.setToolTip(text)
+        self.status_label.setText(
+            f"配置未能载入（{st.state}），已使用默认设置；原文件保持原样：{st.path}")
+
+    def _config_save_as(self) -> None:
+        """把当前设置另存到用户选择的文件，原配置文件分毫不动（恢复出口之一）。"""
+        self.bind.pull()
+        default = _config_file_path() + ".new.json"
+        path, _ = QFileDialog.getSaveFileName(self, "另存配置", default, "JSON 文件 (*.json)")
+        if not path:
+            return
+        self.app_config.watermark = self.cfg
+        self.app_config.ui.theme = self.cb_theme.currentData() or self.ui.theme
+        self.app_config.ui.export_jobs = int(self.sb_jobs.value())
+        try:
+            save_app_config(self.app_config, path)
+        except Exception as e:
+            QMessageBox.warning(self, "另存配置失败", str(e))
+            return
+        self.status_label.setText(f"已另存配置：{path}（原配置文件仍未改动）")
+
+    def _config_backup_reset(self) -> None:
+        """备份坏配置后写入默认配置：唯一允许覆盖 config.json 的显式操作。"""
+        path = self.config_state.path
+        if QMessageBox.question(
+            self, "备份并重置配置",
+            f"将把原文件复制备份为：\n{path}.bak-<时间戳>\n然后写入一份默认配置。\n\n"
+            f"原文件不会被删除或改名。继续吗？",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            bak = backup_and_reset_config(path)
+        except Exception as e:
+            QMessageBox.warning(self, "重置配置失败", str(e))
+            return
+        self.config_state = load_app_config_state()[1]
+        if self.config_state.writable:
+            self._persist_config()  # 把当前内存设置写进刚重建的配置
+        self._sync_config_state()
+        if self.config_state.writable:
+            self.status_label.setText(f"已备份原配置到 {bak}，并写入新的配置文件：{path}")
+        else:
+            QMessageBox.warning(self, "重置未完成", f"备份已生成：{bak}\n但新配置仍无法写入：{self.config_state.message}")
+
     # -------------------------------------------------- 关闭
 
     def closeEvent(self, e) -> None:  # noqa: N802
@@ -660,11 +761,15 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
         if self.scan_worker and self.scan_worker.isRunning():
             self.scan_worker.cancel()
             self.scan_worker.wait(2000)
-        self._persist_config()
+        # 坏配置/未来版本：绝不自动写回（P0-2），原文件保持原字节。
+        if self.config_state.writable:
+            self._persist_config()
         e.accept()
 
     def _persist_config(self) -> None:
         """把水印配置与界面设置（主题/并发度）原子写回 config.json。"""
+        if not self.config_state.writable:
+            return  # 双重保险：异常状态不允许任何自动写回
         self.bind.pull()
         theme = self.cb_theme.currentData() or self.ui.theme
         self.ui.theme = theme if theme in THEME_NAMES else "light"

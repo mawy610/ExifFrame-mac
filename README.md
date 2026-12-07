@@ -347,7 +347,7 @@ B6 在 **18 核 CPU 的 arm64 Mac** 上的参考数据（8 个样本，含 1 张
 
 ```
 dist/ExifFrame.app
-dist/ExifFrame-1.0.0-macOS-arm64.dmg
+dist/ExifFrame-1.1.0-macOS-arm64.dmg
 ```
 
 打包后自检并启动：

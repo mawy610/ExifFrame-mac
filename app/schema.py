@@ -26,17 +26,71 @@ import os
 import shutil
 from typing import Any, Dict, Optional, Tuple
 
-from .errors import ConfigError, ErrorCode, MigrationError
+from .errors import ConfigError, ErrorCode, ExifFrameError, MigrationError
 
 SCHEMA_VERSION = 1
 BACKUP_SUFFIX = ".pre-v1.bak"
 
+# 配置载入状态（P0-2）：只有 ok / missing 允许自动写回。
+CONFIG_STATE_OK = "ok"
+CONFIG_STATE_MISSING = "missing"
+CONFIG_STATE_INVALID = "invalid"
+CONFIG_STATE_FUTURE_SCHEMA = "future_schema"
+CONFIG_STATE_IO_ERROR = "io_error"
+
+_STATE_BY_CODE = {
+    ErrorCode.FUTURE_SCHEMA: CONFIG_STATE_FUTURE_SCHEMA,
+    ErrorCode.IO_ERROR: CONFIG_STATE_IO_ERROR,
+    ErrorCode.WRITE_FAILED: CONFIG_STATE_IO_ERROR,
+}
+
+_STATE_TEXT = {
+    CONFIG_STATE_OK: "配置正常",
+    CONFIG_STATE_MISSING: "尚无配置文件，正在使用默认设置",
+    CONFIG_STATE_INVALID: "配置文件内容损坏，已使用默认设置",
+    CONFIG_STATE_FUTURE_SCHEMA: "配置文件版本高于当前程序，已使用默认设置",
+    CONFIG_STATE_IO_ERROR: "配置文件无法读取，已使用默认设置",
+}
+
 __all__ = [
-    "BACKUP_SUFFIX", "SCHEMA_VERSION", "atomic_write_json", "backup_file",
-    "load_json_migrating", "migrate_config_dict", "migrate_preset_dict",
-    "normalize_ui_dict", "normalize_watermark", "read_json_file",
-    "split_watermark_fields", "ui_defaults",
+    "AppConfigState", "BACKUP_SUFFIX", "CONFIG_STATE_FUTURE_SCHEMA",
+    "CONFIG_STATE_INVALID", "CONFIG_STATE_IO_ERROR", "CONFIG_STATE_MISSING",
+    "CONFIG_STATE_OK", "SCHEMA_VERSION", "atomic_write_json", "backup_file",
+    "load_config_state", "load_json_migrating", "migrate_config_dict",
+    "migrate_preset_dict", "normalize_ui_dict", "normalize_watermark",
+    "read_json_file", "split_watermark_fields", "state_for_error", "ui_defaults",
 ]
+
+
+@dataclasses.dataclass(frozen=True)
+class AppConfigState:
+    """配置文件载入状态：界面据此决定关闭时是否允许自动写回。
+
+    - ``ok`` / ``missing``：可以自动写回（missing 表示首次运行）
+    - ``invalid`` / ``future_schema`` / ``io_error``：**禁止**自动写回，
+      原文件必须保持原字节，只有用户显式选择（备份并重置/另存）才写盘。
+    """
+
+    state: str
+    path: str
+    error: Optional[ExifFrameError] = None
+
+    @property
+    def writable(self) -> bool:
+        """是否允许无人值守地写回配置。"""
+        return self.state in (CONFIG_STATE_OK, CONFIG_STATE_MISSING)
+
+    @property
+    def message(self) -> str:
+        """给用户看的一句话说明（含原始错误原因）。"""
+        if self.error is not None:
+            return self.error.message
+        return _STATE_TEXT.get(self.state, self.state)
+
+
+def state_for_error(err: ExifFrameError) -> str:
+    """把 ConfigError/MigrationError 的错误码映射成载入状态。"""
+    return _STATE_BY_CODE.get(getattr(err, "code", ""), CONFIG_STATE_INVALID)
 
 
 def _watermark_fields() -> Dict[str, Any]:
@@ -282,3 +336,21 @@ def load_json_migrating(path: str, kind: str = "config") -> Dict[str, Any]:
     except Exception as e:
         raise MigrationError(ErrorCode.WRITE_FAILED, f"写入迁移结果失败：{e}", path=path) from e
     return migrated
+
+
+def load_config_state(path: str) -> Tuple[AppConfigState, Optional[Dict[str, Any]]]:
+    """读取配置并**保留失败状态**（P0-2）；返回 (状态, v1 dict 或 None)。
+
+    与 ``load_json_migrating`` 的区别：这里不抛异常，因为界面必须拿到
+    「为什么失败」并据此禁止自动写回。无论哪种失败，源文件都保持原字节。
+    """
+    if not os.path.isfile(path):
+        return AppConfigState(CONFIG_STATE_MISSING, path), None
+    try:
+        data = load_json_migrating(path, "config")
+    except (ConfigError, MigrationError) as e:
+        return AppConfigState(state_for_error(e), path, e), None
+    except OSError as e:  # 兜底：迁移层之外的意外 IO 错误同样不许写回
+        err = ConfigError(ErrorCode.IO_ERROR, f"无法读取配置文件：{e}", path=path)
+        return AppConfigState(CONFIG_STATE_IO_ERROR, path, err), None
+    return AppConfigState(CONFIG_STATE_OK, path), data

@@ -19,7 +19,7 @@ import unittest
 from unittest import mock
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 import app.config as config_mod
 import app.paths as paths
@@ -225,6 +225,25 @@ class BuiltinComboTest(unittest.TestCase):
 
         self.assertFalse(q.called)
         self.assertIn("只读", self.win.status_label.text())
+        self.assertEqual(sorted(os.listdir(self.dir)), ["留着.json"])
+
+    def test_rename_on_builtin_only_warns_in_statusbar(self):
+        save_preset("留着", WatermarkConfig())
+        self.win._refresh_preset_combo()
+        index = self._builtin_index("overlay_white")
+        self.win.preset_combo.setCurrentIndex(index)
+
+        # 内置项只读：不该弹输入框，也不该报「预设不存在」
+        with mock.patch.object(QInputDialog, "getText", return_value=("新名", True)) as g, \
+             mock.patch.object(QMessageBox, "warning") as w:
+            before_cfg = dataclasses.replace(self.win.cfg)
+            self.win._rename_preset()
+
+        self.assertFalse(g.called)
+        self.assertFalse(w.called)
+        self.assertIn("只读", self.win.status_label.text())
+        self.assertEqual(self.win.preset_combo.currentIndex(), index)
+        self.assertEqual(self.win.cfg, before_cfg)
         self.assertEqual(sorted(os.listdir(self.dir)), ["留着.json"])
 
     def test_switching_back_to_user_preset_still_loads(self):

@@ -32,7 +32,7 @@ die()  { printf '✗ 第 %s 步失败：%s\n' "$1" "$2" >&2; exit 1; }
 # ---------------------------------------------------------------- 1. 前置检查
 step 1 "前置检查"
 TOPLEVEL="$(git rev-parse --show-toplevel 2>/dev/null)" || die 1 "当前目录不是 git 仓库：$ROOT"
-[ "$TOPLEVEL" = "$ROOT" ] || die 1 "必须在仓库根运行（脚本根=$ROOT，git 根=$TOPLEVEL）"
+[ "$TOPLEVEL" = "$ROOT" ] || die 1 "必须在仓库根运行（脚本根=${ROOT}，git 根=${TOPLEVEL}）"
 [ -x ".venv/bin/python" ] || die 1 "缺少可执行解释器 .venv/bin/python"
 command -v git >/dev/null 2>&1 || die 1 "找不到 git"
 if [ ! -w /Applications ]; then
@@ -86,7 +86,7 @@ if [ "$SELFTEST_RC" -eq 2 ]; then
   SELFTEST_RC=$?
   set -e
 fi
-[ "$SELFTEST_RC" -eq 0 ] || die 5 "自检退出码 $SELFTEST_RC：$SELFTEST_CMD"
+[ "$SELFTEST_RC" -eq 0 ] || die 5 "自检退出码 ${SELFTEST_RC}：${SELFTEST_CMD}"
 echo "自检通过（退出码 0）：$SELFTEST_CMD"
 
 # ---------------------------------------------------------------- 6. Git
@@ -95,11 +95,11 @@ git add -A || die 6 "git add -A 失败"
 COMMIT_HASH="$(git rev-parse --short HEAD)"
 if git diff --cached --quiet; then
   echo "无代码变更，仅重新打包"
-  COMMIT_NOTE="无代码变更，仅重新打包（HEAD 仍是 $COMMIT_HASH）"
+  COMMIT_NOTE="无代码变更，仅重新打包（HEAD 仍是 ${COMMIT_HASH}）"
 else
   git commit -m "$COMMIT_MSG" || die 6 "git commit 失败"
   COMMIT_HASH="$(git rev-parse --short HEAD)"
-  COMMIT_NOTE="新提交 $COMMIT_HASH：$COMMIT_MSG"
+  COMMIT_NOTE="新提交 ${COMMIT_HASH}：${COMMIT_MSG}"
   echo "$COMMIT_NOTE"
 fi
 if ! git push origin "$BRANCH"; then

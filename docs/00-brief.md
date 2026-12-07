@@ -1,7 +1,7 @@
 # ExifFrame 重构优化 · 项目简报（00-brief）
 
 - 日期：2026-11-27
-- 项目根目录：`/Users/weiyangma/Applications/ExifFrame-mac`
+- 项目根目录：`/Users/weiyangma/exif-frame`（2026-11-29 起源码与交付产物分目录：交付 `.app` 仍在 `/Users/weiyangma/Applications/ExifFrame-mac/dist/`）
 - 目标平台：macOS（Apple Silicon / arm64，Python 3.11+，本项目已有 `.venv` 为 3.12）
 
 ## 一、目标

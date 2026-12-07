@@ -58,7 +58,7 @@ ExifFrame 当前是「GUI + CLI 双入口，串行批处理」的单进程桌面
 ### 4.1 完整文件树 + 职责 + 行数预算
 
 ```
-ExifFrame-mac/
+exif-frame/                    # 源码仓库根（交付 .app 在 ../Applications/ExifFrame-mac/dist）
 ├── main.py                     # 入口：CLI 参数解析 + 双入口分发（≤260 行，改造）
 ├── requirements.txt            # 运行时依赖（不变）
 ├── requirements-dev.txt        # 【新增】开发依赖：pytest>=8.0（可选）

@@ -144,7 +144,7 @@ dev-b8 在 `app/ui/main_window.py:151-152` 新增工具栏 action「导入预设
 
 ### 5.4 复现命令（供复验）
 ```bash
-cd /Users/weiyangma/Applications/ExifFrame-mac
+cd /Users/weiyangma/exif-frame
 .venv/bin/python -m compileall -q app tools tests
 .venv/bin/python -m unittest discover -s tests -v          # 90 用例
 QT_QPA_PLATFORM=offscreen .venv/bin/python tools/smoke_gui.py   # 30 项
@@ -176,7 +176,7 @@ wc -l app/gui.py app/ui/main_window.py  # 预期：25 / 674
 从干净环境跑测试的步骤（无 git，按现有目录结构）：
 
 ```bash
-cd /Users/weiyangma/Applications/ExifFrame-mac
+cd /Users/weiyangma/exif-frame
 .venv/bin/python -m compileall -q app tools tests
 .venv/bin/python -m unittest discover -s tests -v                      # 90 用例，约 2.8s
 QT_QPA_PLATFORM=offscreen .venv/bin/python tools/smoke_gui.py          # 30 项

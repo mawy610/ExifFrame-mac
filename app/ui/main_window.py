@@ -456,6 +456,10 @@ class MainWindow(LibraryMixin, PreviewMixin, ContentTabMixin, FrameTabMixin,
         if not old:
             QMessageBox.information(self, "重命名预设", "请先在下拉框里选中一个预设。")
             return
+        if old.startswith(BUILTIN_PREFIX):
+            # 内置模板只读：与删除一致，只给状态栏提示，不弹框、不进重命名流程
+            self.status_label.setText("内置模板是只读的，不能重命名；要改就「保存预设」另存一份")
+            return
         new, ok = QInputDialog.getText(self, "重命名预设", "新名称：", text=old)
         if not ok or not new.strip():
             return

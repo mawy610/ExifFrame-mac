@@ -24,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPEC = os.path.join(ROOT, "ExifFrame-mac.spec")
 ICON = os.path.join(ROOT, "assets", "ExifFrame.icns")
 APP = os.path.join(ROOT, "dist", "ExifFrame.app")
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 VENV_DIR = os.path.join(ROOT, ".venv")
 VENV_FLAG = "EXIFRAME_BUILD_REEXEC"   # 防止切换解释器后无限套娃

@@ -435,7 +435,7 @@ class ExportWorker(QThread):
 {
   "schema_version": 1,
   "watermark": {
-    "template": "{camera} | {lens}\n{aperture} · {shutter} · {iso} · {focal} | {datetime}\n{location}",
+    "template": "{camera} | {lens}\n{aperture} · {shutter} · {iso} · {focal} | {datetime}",
     "mode": "frame",
     "border_color": "#FFFFFF",
     "jpeg_quality": 94,

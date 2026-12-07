@@ -93,6 +93,8 @@ class ExportWorker(QThread):
 
     def run(self) -> None:
         try:
+            # 取消按钮也覆盖「导出前的地名预取」：这个 callable 会传到
+            # geocode.resolve_many，命中后限速等待立刻放弃、不再发下一张（P0-3）。
             stats = batch.export_many(
                 self.infos, self.cfg,
                 on_progress=lambda d, t, p, m: self.progress.emit(d, t, p, m),

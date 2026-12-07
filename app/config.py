@@ -46,7 +46,7 @@ LAYOUT_PRESETS: List[Tuple[str, str]] = [
     ("仅时间地点", "{datetime}\n{location}"),
 ]
 
-DEFAULT_TEMPLATE = "{camera} | {lens}\n{aperture} · {shutter} · {iso} · {focal} | {datetime}\n{location}"
+DEFAULT_TEMPLATE = "{camera} | {lens}\n{aperture} · {shutter} · {iso} · {focal} | {datetime}"
 
 
 # ---------------------------------------------------------------- 配置

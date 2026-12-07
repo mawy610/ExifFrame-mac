@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import WatermarkConfig, to_dict
-from ..renderer import frame_content_offset, prepare_preview_source, render, scale_config
+from ..image_loader import PREVIEW_MAX_EDGE, PREVIEW_QUALITY, load_preview_source
+from ..renderer import frame_content_offset, render, scale_config
 from .preview_state import PreviewState, clamp
 from .theme import THEME_NAMES, theme_tokens
 from .widgets import pil_to_pixmap
@@ -36,17 +37,23 @@ def cfg_fingerprint(cfg: WatermarkConfig) -> str:
     return hashlib.sha1(raw).hexdigest()
 
 
-def source_cache_key(path: str) -> Tuple[str, int, int]:
-    """源图缓存键：路径 + mtime_ns + 文件大小，文件被替换即自动失效。"""
+def source_cache_key(path: str, quality: str) -> Tuple[str, int, int, str]:
+    """源图缓存键：路径 + mtime_ns + 文件大小 + 解码质量档位。
+
+    ``quality`` 必须显式传（``PREVIEW_QUALITY`` / ``EXPORT_QUALITY``）：
+    预览走低清解码（长边 1800），导出要全清像素，两者绝不能共用缓存项，
+    否则会出现「导出直接复用 1800px 的预览图」这种降质事故（P1-2）。
+    文件被替换（mtime/大小变化）时键自动失效（REQ-018）。
+    """
     try:
         st = os.stat(path)
     except OSError:
-        return (path, 0, 0)
-    return (path, st.st_mtime_ns, st.st_size)
+        return (path, 0, 0, quality)
+    return (path, st.st_mtime_ns, st.st_size, quality)
 
 
-def rendered_cache_key(source_key: Tuple[str, int, int], cfg_fp: str):
-    """成片缓存键：源图键 + 水印配置指纹。"""
+def rendered_cache_key(source_key: Tuple[str, int, int, str], cfg_fp: str):
+    """成片缓存键：源图键（已含质量档位）+ 水印配置指纹。"""
     return (source_key, cfg_fp)
 
 
@@ -352,16 +359,20 @@ class PreviewView(QGraphicsView):
 class PreviewMixin:
     # -------------------------------------------------- 预览
 
-    def _source_key(self, path: str) -> Tuple[str, int, int]:
-        return source_cache_key(path)
+    def _source_key(self, path: str) -> Tuple[str, int, int, str]:
+        return source_cache_key(path, PREVIEW_QUALITY)
 
     def _get_source(self, path: str):
-        """带 LRU 的预览源图（最多 4 张）。返回 (img, 缩放系数, 错误)。"""
+        """带 LRU 的预览源图（最多 4 张）。返回 (img, 缩放系数, 错误)。
+
+        走低清解码（JPEG draft / RAW half_size / HEIC 缩略图），只进预览缓存，
+        不会污染导出所用的全清解码（P1-2）。
+        """
         key = self._source_key(path)
         hit = self._preview_cache.get(key)
         if hit is not None:
             return hit[0], hit[1], ""
-        img, k, err = prepare_preview_source(path, 1800)
+        img, k, err = load_preview_source(path, PREVIEW_MAX_EDGE)
         if img is None:
             return None, 1.0, err
         self._preview_cache.put(key, (img, k))

@@ -246,11 +246,35 @@ def export_many(
     # 统计“为避开重名而改名”的任务数，便于界面说明输出为什么带了 _1（P0-1）。
     renamed = sum(1 for job in plan.jobs if job.renamed)
 
+    failed: List[Tuple[int, str, str]] = []
+    succeeded: List[Tuple[int, str]] = []
+    conflicts: List[Tuple[str, str, str]] = []   # (源, 目标, 原因) —— 已阻止写入
+    warnings: List[Tuple[str, str]] = []        # (源, 提示) —— 原地覆盖等风险
+    cancelled = False
+    ok = 0
+
+    def _stats() -> Dict[str, object]:
+        succeeded.sort(key=lambda item: item[0])
+        failed.sort(key=lambda item: item[0])
+        return {
+            "total": total,
+            "ok": ok,
+            "failed": [(src, err) for _, src, err in failed],
+            "outputs": [dst for _, dst in succeeded],
+            "seconds": time.time() - t0,
+            "cancelled": cancelled,
+            "unprocessed": total - ok - len(failed),
+            "conflicts": conflicts,
+            "warnings": warnings,
+            "renamed": renamed,
+        }
+
     if resolve_geo is None:
         resolve_geo = cfg.parse_location_online
     # geocode 只在派发前单线程预解析，避免并发写 ExifInfo（架构 §6.5）。
     if resolve_geo and cfg.parse_location_online:
         coords: List[Tuple[float, float]] = []
+        coord_src: Dict[Tuple[float, float], str] = {}
         seen = set()
         for job in plan.jobs:
             info = job.info
@@ -259,27 +283,40 @@ def export_many(
                 if key not in seen:
                     seen.add(key)
                     coords.append(key)
+                    coord_src[key] = job.src_path
         if coords:
+            def _geo_progress(gdone: int, gtotal: int) -> None:
+                # 地名阶段单独报进度：文案里带「解析地名 n/total」，进度条不动（P0-3）。
+                if on_progress:
+                    src = ""
+                    if 0 < gdone <= len(coords):
+                        src = coord_src.get(coords[gdone - 1], "")
+                    on_progress(0, total, src, f"解析地名 {gdone}/{gtotal}")
+
+            if on_progress:
+                on_progress(0, total, "", f"解析地名 0/{len(coords)}")
             try:
-                resolved = geocode.resolve_many(coords)
+                resolved = geocode.resolve_many(coords, on_progress=_geo_progress,
+                                                should_cancel=should_cancel)
                 for job in plan.jobs:
                     info = job.info
                     if info.gps and not info.location:
                         info.location = resolved.get((info.gps[0], info.gps[1]), "") or ""
+                if getattr(resolved, "cancelled", False):
+                    cancelled = True
             except Exception:
                 pass
+            if cancelled:
+                # 地名阶段就取消：一个渲染任务都不派发，立刻返回（P0-3）。
+                if on_progress:
+                    on_progress(0, total, "", "已取消")
+                return _stats()
 
     jobs_n = max(1, min(jobs or default_jobs(), total))
     executor = ThreadPoolExecutor(max_workers=jobs_n, thread_name_prefix="exifframe")
     pending: Dict[Future, ExportJob] = {}
     next_index = 0
     done = 0
-    ok = 0
-    failed: List[Tuple[int, str, str]] = []
-    succeeded: List[Tuple[int, str]] = []
-    conflicts: List[Tuple[str, str, str]] = []   # (源, 目标, 原因) —— 已阻止写入
-    warnings: List[Tuple[str, str]] = []        # (源, 提示) —— 原地覆盖等风险
-    cancelled = False
 
     def _submit_next() -> bool:
         nonlocal next_index, done
@@ -394,15 +431,4 @@ def export_many(
 
     succeeded.sort(key=lambda item: item[0])
     failed.sort(key=lambda item: item[0])
-    return {
-        "total": total,
-        "ok": ok,
-        "failed": [(src, err) for _, src, err in failed],
-        "outputs": [dst for _, dst in succeeded],
-        "seconds": time.time() - t0,
-        "cancelled": cancelled,
-        "unprocessed": total - ok - len(failed),
-        "conflicts": conflicts,
-        "warnings": warnings,
-        "renamed": renamed,
-    }
+    return _stats()

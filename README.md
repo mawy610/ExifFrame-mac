@@ -3,6 +3,8 @@
 批量读取照片的 EXIF（相机、镜头、曝光三要素、拍摄时间、GPS），自动生成带**留白画框**或**图上叠加**水印的成片。水印内容、排版、字体、颜色、输出规格都可配置，并支持保存为预设复用。
 
 > 当前主线平台：**macOS 11+ / Apple Silicon（arm64）**，Python 3.11+。本文命令均以 macOS 为准；Windows 仅保留历史工具，见文末。
+>
+> **要改代码？先读 [docs/DEV.md](docs/DEV.md)**：模块地图、四条调用链、数据契约、任务路由表、不变量与坑都在那一篇；按名字查函数行号用 [docs/code-map.md](docs/code-map.md)（自动生成）。本文只讲「怎么用」。
 
 ## 一、macOS 快速开始
 
@@ -57,7 +59,14 @@ python3 -m venv .venv
 
 ## 三、水印内容：模板语法
 
-水印文字由**模板**决定，一行一条：
+水印文字由**模板**决定，一行一条。默认模板是两行（不带地点行，适合没有 GPS 的相机）：
+
+```
+{camera} | {lens}
+{aperture} · {shutter} · {iso} · {focal} | {datetime}
+```
+
+需要照片地点时，把 `{location}` 加到模板里（或直接用「时间地点优先」「仅时间地点」等内置排版），也可以用手填的「地点覆盖」补上：
 
 ```
 {camera} | {lens}
@@ -244,9 +253,10 @@ ExifFrame-mac/
 │       ├── preview.py           缩放/平移/对比滑块/两级缓存
 │       ├── tabs/                内容、画框/叠加、文字、输出、EXIF 详情
 │       └── ...                  binder / library / theme / workers 等
-├── tests/                       11 个 unittest 文件，当前 90 个用例
+├── tests/                       15 个 unittest 文件，当前 124 个用例
 ├── tools/                       测试、基准、构建、截图脚本
 │   ├── run_tests.py             单元测试 + 4 个自检脚本
+│   ├── gen_code_map.py          生成 docs/code-map.md（符号→文件:行）
 │   ├── bench_export.py          串行/并行导出基准
 │   ├── build_mac.py             构建 .app / .dmg
 │   ├── make_mac_bundle.py       打源码分发包 ZIP
@@ -285,14 +295,16 @@ ExifFrame-mac/
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-当前 **90 个用例**，约 3 秒，覆盖批处理并行一致性、CLI、配置/预设迁移、预设 API/GUI、导出反馈、GUI 冒烟（30 项）、预览状态（缩放/平移/对比）、渲染质量、主题。默认 `.venv` **没有安装 pytest**，默认命令走 unittest；想用 pytest 需先装开发依赖：
+当前 **124 个用例**，约 3 秒，覆盖批处理并行一致性、CLI、配置/预设迁移、配置安全模式、源图保护、预设 API/GUI、导出反馈、GUI 冒烟（30 项）、预览状态（缩放/平移/对比）、渲染质量、主题，以及 `docs/code-map.md` 的索引新鲜度。数量随测试增删变化，以 `tests/` 实际为准。默认 `.venv` **没有安装 pytest**，默认命令走 unittest；想用 pytest 需先装开发依赖：
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest tests -v
 ```
 
-现有测试模块（`tests/`）：`test_batch_parallel.py`、`test_cli.py`、`test_config_migration.py`、`test_export_feedback.py`、`test_gui_smoke.py`、`test_preset_migration.py`、`test_presets_api.py`、`test_presets_gui.py`、`test_preview_state.py`、`test_render_quality.py`、`test_theme.py`（共 11 个）。
+现有测试模块（`tests/`）：`test_batch_parallel.py`、`test_builtin_templates.py`、`test_cli.py`、`test_config_migration.py`、`test_config_state.py`、`test_dev_docs.py`、`test_export_feedback.py`、`test_gui_smoke.py`、`test_preset_migration.py`、`test_presets_api.py`、`test_presets_gui.py`、`test_preview_state.py`、`test_render_quality.py`、`test_source_protection.py`、`test_theme.py`（共 15 个）。
+
+改了函数名或签名后跑一次 `.venv/bin/python tools/gen_code_map.py`；忘了也没事，`test_dev_docs.py` 会直接报「code-map 已过期」并给出该命令。
 
 ### 一键回归
 
@@ -347,7 +359,7 @@ B6 在 **18 核 CPU 的 arm64 Mac** 上的参考数据（8 个样本，含 1 张
 
 ```
 dist/ExifFrame.app
-dist/ExifFrame-1.1.0-macOS-arm64.dmg
+dist/ExifFrame-1.2.0-macOS-arm64.dmg
 ```
 
 打包后自检并启动：
@@ -439,4 +451,4 @@ HEIC/HEIF 需要 `pillow-heif`，RAW 需要 `rawpy`；全新环境用 `.venv/bin
 **Q：导出到「下载」或「图片」目录失败 / 系统弹权限提示？**
 macOS 会保护「下载」「桌面」「图片」等目录。首次写入时若弹出授权请求，请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许终端或 ExifFrame；也可以先把输出目录设为用户目录下的可写路径（如 `~/Pictures/out`）。不要用 `sudo` 启动应用。
 
-需求与架构细节见 [docs/01-requirements.md](docs/01-requirements.md)、[docs/02-architecture.md](docs/02-architecture.md)，实现与测试记录见 [docs/04-dev-notes.md](docs/04-dev-notes.md)。
+**开发先读 [docs/DEV.md](docs/DEV.md)**（架构、契约、任务路由、不变量），按名字查行号用 [docs/code-map.md](docs/code-map.md)。历史设计/验收材料：[docs/01-requirements.md](docs/01-requirements.md)、[docs/02-architecture.md](docs/02-architecture.md)、[docs/04-dev-notes.md](docs/04-dev-notes.md)；发布流程见 [docs/quick/06-release-runbook.md](docs/quick/06-release-runbook.md)。

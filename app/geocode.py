@@ -78,8 +78,46 @@ def cache_put(lat: float, lon: float, name: str) -> None:
         _dirty = True
 
 
-def reverse(lat: float, lon: float, timeout: float = 8.0, respect_ratelimit: bool = True) -> str:
-    """坐标 -> "省 市 区" 之类的中文地名。失败返回空串。"""
+def _cancelled(should_cancel) -> bool:
+    """统一取消信令：``threading.Event``（有 is_set）或无参 callable。"""
+    if should_cancel is None:
+        return False
+    try:
+        is_set = getattr(should_cancel, "is_set", None)
+        if callable(is_set):
+            return bool(is_set())
+        if callable(should_cancel):
+            return bool(should_cancel())
+    except Exception:
+        return False
+    return False
+
+
+def _sleep_or_cancel(should_cancel, seconds: float) -> bool:
+    """等 seconds 秒，期间取消立即返回 True。
+
+    分片轮询（50ms）而不是一次 time.sleep：Event 和 callable 两种信令都能在
+    一个短周期内被看见，取消延迟稳定在几十毫秒，不会卡满 1.1 秒的限速间隔。
+    """
+    if seconds <= 0:
+        return _cancelled(should_cancel)
+    deadline = time.time() + seconds
+    while True:
+        if _cancelled(should_cancel):
+            return True
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return False
+        time.sleep(min(remaining, 0.05))
+
+
+def reverse(lat: float, lon: float, timeout: float = 8.0, respect_ratelimit: bool = True,
+            should_cancel=None) -> str:
+    """坐标 -> "省 市 区" 之类的中文地名。失败返回空串。
+
+    ``should_cancel`` 命中时：限速等待立刻放弃、不再发起请求，返回空串
+    （调用方据此判断是否继续下一张，P0-3）。
+    """
     cached = cache_lookup(lat, lon)
     if cached is not None:
         return cached
@@ -92,8 +130,10 @@ def reverse(lat: float, lon: float, timeout: float = 8.0, respect_ratelimit: boo
     with _lock:
         if respect_ratelimit:
             wait = 1.1 - (time.time() - _last_request)
-            if wait > 0:
-                time.sleep(wait)
+            if wait > 0 and _sleep_or_cancel(should_cancel, wait):
+                return ""          # 取消：连限速等待都不必等满
+        if _cancelled(should_cancel):
+            return ""              # 取消：不再发起新的 HTTP 请求
         _last_request = time.time()
     try:
         r = requests.get(
@@ -133,8 +173,37 @@ def _format_address(data: dict) -> str:
     return name
 
 
-def resolve_many(coords, on_progress=None) -> dict:
-    """批量解析，返回 {(lat,lon): 地名}；同一坐标只解析一次，结束时统一落盘。"""
+class GeocodeResult(dict):
+    """{(lat, lon): 地名} 加取消状态。
+
+    继承 dict 是为了不破坏 ``resolved.get(coord)`` 这类既有调用；调用方再用
+    ``cancelled`` / ``complete`` / ``done`` / ``total`` 区分「跑完了」和
+    「被取消（只含已完成部分）」（P0-3）。
+    """
+
+    def __init__(self, *args, cancelled: bool = False, total: int = 0, done: int = 0, **kw):
+        super().__init__(*args, **kw)
+        self.cancelled = bool(cancelled)
+        self.total = int(total)
+        self.done = int(done)
+
+    @property
+    def complete(self) -> bool:
+        """没有被取消且每个唯一坐标都有结论（失败也记为空串）。"""
+        return not self.cancelled and self.done >= self.total
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return (f"GeocodeResult({dict.__repr__(self)}, cancelled={self.cancelled}, "
+                f"done={self.done}/{self.total})")
+
+
+def resolve_many(coords, on_progress=None, should_cancel=None) -> GeocodeResult:
+    """批量解析，返回 {(lat,lon): 地名}；同一坐标只解析一次，结束时统一落盘。
+
+    ``should_cancel``（``threading.Event`` 或返回 bool 的 callable）在每张之间
+    检查：命中就停止发起新请求并提前返回，已解析到的部分照常返回并落盘。
+    已缓存的坐标不请求网络，也不受限速影响。异常不外抛（P0-3）。
+    """
     unique = []
     seen = set()
     for lat, lon in coords:
@@ -143,14 +212,32 @@ def resolve_many(coords, on_progress=None) -> dict:
             continue
         seen.add(k)
         unique.append(k)
-    out = {}
+    out: dict = {}
     total = len(unique)
+    cancelled = False
     for done, (lat, lon) in enumerate(unique, 1):
-        out[(lat, lon)] = cache_lookup(lat, lon) or reverse(lat, lon)
+        if _cancelled(should_cancel):
+            cancelled = True
+            break
+        cached = cache_lookup(lat, lon)
+        if cached is not None:
+            out[(lat, lon)] = cached
+        else:
+            name = reverse(lat, lon, should_cancel=should_cancel)
+            # 请求刚结束就被取消：不再进入下一张（也就不会再发下一个请求）；
+            # 这次可能因为取消而没发出请求，空结果不写进返回值，免得冒充「查无此地」。
+            if _cancelled(should_cancel):
+                cancelled = True
+                if name:
+                    out[(lat, lon)] = name
+                if on_progress:
+                    on_progress(done, total)
+                break
+            out[(lat, lon)] = name
         if on_progress:
             on_progress(done, total)
     flush()
-    return out
+    return GeocodeResult(out, cancelled=cancelled, total=total, done=len(out))
 
 
 atexit.register(flush)

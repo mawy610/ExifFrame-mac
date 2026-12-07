@@ -28,7 +28,11 @@ cd /Users/weiyangma/Applications/ExifFrame-mac
 - 自检：`/Applications/ExifFrame.app/Contents/MacOS/ExifFrame --selftest`
 
 ## 版本号
-`tools/build_mac.py:27` 的 `VERSION = "1.0.0"`；只发版时改它，日常提交不用动。
+`tools/build_mac.py` 顶部的 `VERSION`（当前 `1.1.0`）是唯一来源；只发版时改它，日常提交不用动。
+改完函数名/签名记得跑一次 `python tools/gen_code_map.py`，否则 `tests/test_dev_docs.py` 会失败——它守的就是"代码变了、索引没跟上"。
+
+## 文档
+开发相关的事实以 [../DEV.md](../DEV.md) 为准（模块地图、契约、任务路由、坑）；本文只讲发布流水线与故障处理。
 
 ## 回滚
 安装前把旧版留存即可：`cp -a /Applications/ExifFrame.app ~/Applications/ExifFrame.app.bak-$(date +%Y%m%d-%H%M)`
